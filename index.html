@@ -743,10 +743,14 @@
       <button class="privacy-close-btn" onclick="closePrivacyModal()">Chiudi</button>
     </div>
     <div class="privacy-modal-list">
+      <div><strong>Progetto indipendente e gratuito:</strong> KOLY è un progetto aperto a tutti, 100% gratuito e senza scopo di lucro.</div>
       <div><strong>Feed Tendenze + Gusti:</strong> Mescola i brani più ascoltati e virali del momento con le tue preferenze personali, stile feed "Per Te".</div>
       <div><strong>Preferiti & Like bilanciati:</strong> I <strong>Preferiti (★)</strong> spingono quell'artista e quel genere nel feed evitando di riproporre subito la stessa canzone; il <strong>Like (♥)</strong> ha un peso leggero che cresce solo quando lo ripeti su più brani simili.</div>
       <div><strong>Solo brani originali:</strong> Esclude automaticamente remix, cover, karaoke, tributi, compilation/raccolte tipo "Best song of...", versioni sped-up/slowed e strumentali, a meno che non li cerchi esplicitamente.</div>
-      <div><strong>Dati salvati sul dispositivo:</strong> Nessun account richiesto. Tutto resta salvato solo nel browser (<code>localStorage</code>).</div>
+      <div><strong>Dati salvati sul dispositivo:</strong> Nessun account richiesto. Preferiti, like e impostazioni restano salvati esclusivamente nel tuo browser (<code>localStorage</code>) e puoi cancellarli in qualsiasi momento col pulsante qui sotto o dalle impostazioni del browser.</div>
+      <div><strong>Statistiche anonime (Vercel Analytics):</strong> Per migliorare l'app raccogliamo statistiche aggregate e anonime sulle visite (pagine viste, paese, dispositivo) tramite Vercel Inc., senza cookie di profilazione pubblicitaria.</div>
+      <div><strong>Contenuti e servizi di terze parti:</strong> Per le anteprime, le copertine e l'ascolto completo, l'app si interfaccia con piattaforme esterne (iTunes/Apple Music, Deezer, Spotify e YouTube), che possono trattare l'indirizzo IP secondo le proprie privacy policy. KOLY non ospita né distribuisce file audio protetti da copyright sui propri server.</div>
+      <div><strong>Contatti:</strong> Per informazioni o segnalazioni relative all'app e alla privacy puoi scrivere a <strong>kolyapp.info@gmail.com</strong>.</div>
     </div>
     <button class="privacy-reset-btn" onclick="clearLocalAppData()">Cancella dati locali e riapri preferenze</button>
   </div>
@@ -2466,7 +2470,7 @@
       loadClassicFeed();
     }
   });
-  </script>
+</script>
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
 </script>
