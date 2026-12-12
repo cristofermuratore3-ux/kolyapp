@@ -2348,7 +2348,7 @@ const effectiveQuery = resolvedDecade.query || q;
 
       const results = (await Promise.all(calls)).flat();
       if (token !== fetchToken) return;
-      populateDeck(results, q, false);
+     populateDeck(results, effectiveQuery, false);
     } catch (err) {
       if (token !== fetchToken) return;
       stage.innerHTML = `<p style="font-weight:700;">Errore durante il caricamento: ${err.message}</p>`;
