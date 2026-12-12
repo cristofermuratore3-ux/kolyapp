@@ -2257,7 +2257,60 @@
       }, 150);
     }
   }
+const DECADE_ARTISTS = {
+  '70s': [
+    'Lucio Battisti', 'Bee Gees', 'Donna Summer', 'Earth, Wind & Fire',
+    'ABBA', 'Queen', 'Fleetwood Mac', 'Stevie Wonder'
+  ],
+  '80s': [
+    'a-ha', 'Wham!', 'George Michael', 'Sade',
+    'Michael Jackson', 'Madonna', 'Duran Duran', 'Tears for Fears'
+  ],
+  '90s': [
+    'Daft Punk', 'Jamiroquai', 'Oasis', 'Nirvana',
+    'Spice Girls', '2Pac', '883', 'Max Pezzali'
+  ]
+};
 
+const decadeRotationIndex = {
+  '70s': 0,
+  '80s': 0,
+  '90s': 0
+};
+
+function detectDecadeKey(rawQuery) {
+  const q = String(rawQuery || '').toLowerCase().trim();
+  if (!q) return null;
+
+  if (/\b(70s|anni\s*70|settanta|197\d)\b/.test(q) || q === '70') {
+    return '70s';
+  }
+  if (/\b(80s|anni\s*80|ottanta|198\d)\b/.test(q) || q === '80') {
+    return '80s';
+  }
+  if (/\b(90s|anni\s*90|novanta|199\d)\b/.test(q) || q === '90') {
+    return '90s';
+  }
+  return null;
+}
+
+function resolveDecadeSearchQuery(rawQuery) {
+  const decade = detectDecadeKey(rawQuery);
+  if (!decade) {
+    return { query: String(rawQuery || '').trim(), decade: null, artist: null };
+  }
+
+  const list = DECADE_ARTISTS[decade] || [];
+  if (!list.length) {
+    return { query: String(rawQuery || '').trim(), decade, artist: null };
+  }
+
+  const idx = decadeRotationIndex[decade] % list.length;
+  const chosenArtist = list[idx];
+  decadeRotationIndex[decade] = (idx + 1) % list.length;
+
+  return { query: chosenArtist, decade, artist: chosenArtist };
+}
   async function startSeedSearch(forcedQuery) {
     const inputEl = document.getElementById('seedInput');
     const rawVal = forcedQuery !== undefined ? forcedQuery : (inputEl ? inputEl.value : '');
@@ -2274,14 +2327,17 @@
     lastSearchedQuery = q.toLowerCase();
     tasteProfile.searchBoosts[lastSearchedQuery] = Math.min(6, (tasteProfile.searchBoosts[lastSearchedQuery] || 0) + 1.0);
     safeWriteJSON(TASTE_KEY, tasteProfile);
-
+const resolvedDecade = typeof resolveDecadeSearchQuery === 'function'
+  ? resolveDecadeSearchQuery(q)
+  : { query: q };
+const effectiveQuery = resolvedDecade.query || q;
     if (inputEl && forcedQuery !== undefined) inputEl.value = q;
 
     const token = ++fetchToken;
     stage.innerHTML = `<div class="loader"></div>`;
 
     try {
-      const terms = buildSearchTerms(q);
+      const terms = buildSearchTerms(effectiveQuery);
       const calls = [];
       terms.forEach((term, idx) => {
         const isPrimary = idx === 0;
