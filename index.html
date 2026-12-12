@@ -242,7 +242,8 @@
     transition: none;
   }
 
-  .album-touch-box img {
+  .album-touch-box img,
+  .album-touch-box video {
     width: 100%;
     height: 100%;
     object-fit: cover;
@@ -251,6 +252,21 @@
     opacity: 1;
     filter: none;
     transition: opacity 0.32s ease, filter 0.32s ease, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .video-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 3;
+    background: rgba(12, 18, 32, 0.72);
+    color: #FFFFFF;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 3px 8px;
+    border-radius: 999px;
+    pointer-events: none;
   }
 
   .crt-off-layer {
@@ -287,7 +303,8 @@
     transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.08s, opacity 0.25s ease 0.08s;
   }
 
-  .album-touch-box.paused img {
+  .album-touch-box.paused img,
+  .album-touch-box.paused video {
     opacity: 0.58;
     filter: contrast(1.12) brightness(0.76);
     transform: scale(1.015);
@@ -827,9 +844,9 @@
     exactPhraseMatch: 15.0,
     tokenArtistMatch: 8.5,
     tokenTitleMatch: 7.0,
-    repeatPenaltyPerPlay: 4.5,
-    favoriteSameSongPenalty: 12.0,
-    randomJitter: 2.6
+    repeatPenaltyPerPlay: 7.5,
+    favoriteSameSongPenalty: 14.0,
+    randomJitter: 5.5
   };
 
   const STORAGE_KEY = 'koly_swipe_playlist_public_v18';
@@ -838,9 +855,9 @@
   const TASTE_KEY = 'koly_swipe_taste_v18';
   const ONBOARDED_KEY = 'koly_swipe_onboarded_v18';
 
-  const MAX_HOURLY_REPEATS = 4;
+  const MAX_HOURLY_REPEATS = 3;
   const ONE_HOUR_MS = 60 * 60 * 1000;
-  const MIN_GAP_BETWEEN_REPEATS_MS = 5 * 60 * 1000;
+  const MIN_GAP_BETWEEN_REPEATS_MS = 15 * 60 * 1000;
   const FAVORITE_SONG_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
   function safeReadJSON(key, fallback) {
@@ -888,6 +905,7 @@
   let isCurrentLiked = false;
   let isCurrentFavorite = false;
   let activeSearchQuery = '';
+  let activeDecadeKey = null;
   let lastSearchedQuery = '';
   let clearDebounceTimer = null;
   let fetchToken = 0;
@@ -896,7 +914,9 @@
   let accumulatedListenSec = 0;
   let hasCompletedPreview = false;
 
+  const sessionSeenKeys = new Set();
   const platformAvailabilityCache = new Map();
+  const videoPreviewCache = new Map();
 
   let isTransitioning = false;
   let wheelAccumulator = 0;
@@ -928,6 +948,51 @@
     { id: 'chill', label: 'Rilassato / Serale', match: /\b(relax|rilassante|calma|calmo|sera|tranquillo|peaceful)\b/i, queries: ['smooth r&b vocals', 'mellow indie pop', 'canzoni italiane d amore'] },
     { id: 'romantico', label: 'Romantico / Sensuale', match: /\b(amore|romantico|passione|sensuale|tramonto|love|romantic|slow)\b/i, queries: ['smooth r&b soul love', 'romantic soul ballads', 'canzoni d amore italiane'] }
   ];
+
+  const DECADE_ARTISTS = {
+    '70s': [
+      'Lucio Battisti', 'Bee Gees', 'Donna Summer', 'Earth, Wind & Fire',
+      'ABBA', 'Queen', 'Fleetwood Mac', 'Stevie Wonder', 'Pino Daniele', 'Rino Gaetano'
+    ],
+    '80s': [
+      'a-ha', 'Wham!', 'George Michael', 'Sade',
+      'Michael Jackson', 'Madonna', 'Duran Duran', 'Tears for Fears', 'Vasco Rossi', 'Depeche Mode'
+    ],
+    '90s': [
+      'Daft Punk', 'Jamiroquai', 'Oasis', 'Nirvana',
+      'Spice Girls', '2Pac', '883', 'Max Pezzali', 'Subsonica', 'Negrita'
+    ]
+  };
+
+  const decadeRotationIndex = {
+    '70s': Math.floor(Math.random() * 8),
+    '80s': Math.floor(Math.random() * 8),
+    '90s': Math.floor(Math.random() * 8)
+  };
+
+  function detectDecadeKey(rawQuery) {
+    const q = String(rawQuery || '').toLowerCase().trim();
+    if (!q) return null;
+    if (/\b(70s|anni\s*70|settanta|197\d)\b/.test(q) || q === '70') return '70s';
+    if (/\b(80s|anni\s*80|ottanta|198\d)\b/.test(q) || q === '80') return '80s';
+    if (/\b(90s|anni\s*90|novanta|199\d)\b/.test(q) || q === '90') return '90s';
+    return null;
+  }
+
+  function resolveDecadeSearchQuery(rawQuery) {
+    const decade = detectDecadeKey(rawQuery);
+    if (!decade) {
+      return { query: String(rawQuery || '').trim(), decade: null, artist: null };
+    }
+    const list = DECADE_ARTISTS[decade] || [];
+    if (!list.length) {
+      return { query: String(rawQuery || '').trim(), decade, artist: null };
+    }
+    const idx = decadeRotationIndex[decade] % list.length;
+    const chosenArtist = list[idx];
+    decadeRotationIndex[decade] = (idx + 1) % list.length;
+    return { query: chosenArtist, decade, artist: chosenArtist };
+  }
 
   function normalizeText(str) {
     return String(str || '')
@@ -1208,6 +1273,42 @@
     };
   }
 
+  async function resolveVideoPreviewUrl(track) {
+    if (!track) return '';
+    const key = normalizeTrackKey(track);
+    if (videoPreviewCache.has(key)) {
+      return videoPreviewCache.get(key);
+    }
+
+    try {
+      const term = `${track.artist} ${track.title}`.trim();
+      const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=musicVideo&limit=5`;
+      const res = await fetch(url);
+      if (!res.ok) {
+        videoPreviewCache.set(key, '');
+        return '';
+      }
+      const data = await res.json();
+      const normArtist = normalizeText(track.artist);
+      const normTitle = normalizeText(track.title);
+
+      const match = (data.results || []).find(item => {
+        if (!item.previewUrl) return false;
+        const a = normalizeText(item.artistName);
+        const t = normalizeText(item.trackName);
+        return (a.includes(normArtist) || normArtist.includes(a)) &&
+               (t.includes(normTitle) || normTitle.includes(t));
+      });
+
+      const foundUrl = match && match.previewUrl ? match.previewUrl : '';
+      videoPreviewCache.set(key, foundUrl);
+      return foundUrl;
+    } catch (_) {
+      videoPreviewCache.set(key, '');
+      return '';
+    }
+  }
+
   async function checkSpotifyCatalogMatch(track) {
     if (track.id.startsWith('it_') || track.id.startsWith('dz_')) {
       return true;
@@ -1330,8 +1431,8 @@
             sourceQuery: query,
             isPrimaryQuery,
             isTrending: isTrendingSource,
-            trendBonus: isTrendingSource ? Math.max(4.0, 8.5 - idx * 0.25) : 0,
-            popRankBonus: Math.max(0, 6 - idx * 0.25),
+            trendBonus: isTrendingSource ? Math.max(2.5, 6.0 - idx * 0.2) : 0,
+            popRankBonus: Math.max(0, 5 - idx * 0.2),
             spotifyUrl: links.spotifyUrl,
             ytUrl: links.ytUrl
           };
@@ -1378,7 +1479,7 @@
                 isPrimaryQuery,
                 isTrending: false,
                 trendBonus: 0,
-                popRankBonus: Math.max(0, 6 - idx * 0.25),
+                popRankBonus: Math.max(0, 5 - idx * 0.2),
                 spotifyUrl: links.spotifyUrl,
                 ytUrl: links.ytUrl
               };
@@ -1432,8 +1533,8 @@
                 sourceQuery: 'trending_chart',
                 isPrimaryQuery: false,
                 isTrending: true,
-                trendBonus: Math.max(4.5, 9.5 - idx * 0.15),
-                popRankBonus: Math.max(2, 8 - idx * 0.2),
+                trendBonus: Math.max(2.0, 6.5 - idx * 0.12),
+                popRankBonus: Math.max(1, 5 - idx * 0.15),
                 spotifyUrl: links.spotifyUrl,
                 ytUrl: links.ytUrl
               };
@@ -1539,10 +1640,11 @@
     const folkPenalty = (!wantsFolkExplicitly && isFolkOrTarantellaTrack(track)) ? -45 : 0;
     const recentCount = getRecentTimestamps(track.id).length;
     const repeatPenalty = recentCount * WEIGHTS.repeatPenaltyPerPlay;
+    const sessionPenalty = sessionSeenKeys.has(normalizeTrackKey(track)) ? 12.0 : 0;
     const sameFavSongPenalty = (!normQ && isTrackFavorited(track)) ? WEIGHTS.favoriteSameSongPenalty : 0;
 
     const popBonus = track.popRankBonus || 0;
-    const jitter = (Math.random() - 0.5) * (normQ ? 0.35 : WEIGHTS.randomJitter);
+    const jitter = (Math.random() - 0.5) * (normQ ? 1.8 : WEIGHTS.randomJitter);
 
     return (
       searchRelevanceScore +
@@ -1556,12 +1658,13 @@
       pastSearchScore +
       folkPenalty -
       repeatPenalty -
+      sessionPenalty -
       sameFavSongPenalty +
       jitter
     );
   }
 
-  function rankAndOrderDeck(rawTracks, queryText = '', allowOverride = false) {
+  function rankAndOrderDeck(rawTracks, queryText = '', allowOverride = false, strictQueryMatch = true) {
     const cleanQ = String(queryText || '').trim();
     const normQ = normalizeText(cleanQ);
     const wantsFolkExplicitly = /\b(tarantella|tarantelle|folk|popolare|tradizionale|sicilia|siciliana|siciliano)\b/i.test(normQ);
@@ -1575,7 +1678,7 @@
       if (isNonVocalOrSoundtrackInSearch(t)) continue;
       if (isDerivativeOrNonOriginalTrack(t, cleanQ)) continue;
       if (!wantsFolkExplicitly && isFolkOrTarantellaTrack(t)) continue;
-      if (normQ && !matchesSearchQueryStrictly(t, cleanQ)) continue;
+      if (strictQueryMatch && normQ && !matchesSearchQueryStrictly(t, cleanQ)) continue;
       if (!isTrackEligibleRightNow(t, allowOverride)) continue;
       if (uniqueById.has(t.id)) continue;
 
@@ -1597,7 +1700,7 @@
     }
 
     const ranked = [...uniqueById.values()]
-      .map(t => ({ track: t, score: computeTrackScore(t, queryText) }))
+      .map(t => ({ track: t, score: computeTrackScore(t, strictQueryMatch ? queryText : '') }))
       .sort((a, b) => b.score - a.score);
 
     const ordered = [];
@@ -1607,7 +1710,7 @@
       const prevArtist = ordered.length > 0 ? ordered[ordered.length - 1].artist : '';
       let idx = 0;
 
-      if (!normQ && ranked.length > 1) {
+      if ((!normQ || !strictQueryMatch) && ranked.length > 1) {
         const alt = ranked.findIndex(item => {
           const art = item.track.artist;
           return art !== prevArtist && (artistAppearances[art] || 0) < 2;
@@ -1629,8 +1732,8 @@
     return ordered;
   }
 
-  function populateDeck(rawTracks, queryText = '', allowOverride = false) {
-    deck = rankAndOrderDeck(rawTracks, queryText, allowOverride);
+  function populateDeck(rawTracks, queryText = '', allowOverride = false, strictQueryMatch = true) {
+    deck = rankAndOrderDeck(rawTracks, queryText, allowOverride, strictQueryMatch);
     renderTrack(deck.shift() || null);
   }
 
@@ -1712,6 +1815,7 @@
       track.ytUrl = track.ytUrl || links.ytUrl;
     }
 
+    sessionSeenKeys.add(normalizeTrackKey(track));
     recordTrackExposure(track.id);
     applyCoverAdaptiveTheme(track.cover);
 
@@ -1722,6 +1826,7 @@
     }).catch(() => {});
 
     const cachedAvail = platformAvailabilityCache.get(normalizeTrackKey(track)) || null;
+    const cachedVideo = videoPreviewCache.get(normalizeTrackKey(track)) || '';
     const trendPillHTML = track.isTrending ? `<span class="pill-navy">🔥 Tendenza</span>` : '';
 
     stage.innerHTML = `
@@ -1739,7 +1844,9 @@
         </button>
 
         <div class="album-touch-box" id="albumBox">
-          <img src="${track.cover}" alt="${track.title}">
+          <div class="video-badge" id="mediaModeBadge" style="${cachedVideo ? '' : 'display:none;'}">VIDEO</div>
+          <img id="albumCoverImg" src="${track.cover}" alt="${track.title}" style="${cachedVideo ? 'display:none;' : ''}">
+          <video id="albumVideoEl" src="${cachedVideo}" playsinline muted loop autoplay style="${cachedVideo ? '' : 'display:none;'}" onerror="fallbackToCoverImage()"></video>
           <div class="crt-off-layer"></div>
         </div>
 
@@ -1777,6 +1884,24 @@
       </div>
     `;
 
+    resolveVideoPreviewUrl(track).then((videoUrl) => {
+      if (currentRenderId !== renderToken || !currentTrack || currentTrack.id !== track.id) return;
+      const vidEl = document.getElementById('albumVideoEl');
+      const imgEl = document.getElementById('albumCoverImg');
+      const badgeEl = document.getElementById('mediaModeBadge');
+      if (!vidEl || !imgEl) return;
+
+      if (videoUrl) {
+        vidEl.src = videoUrl;
+        vidEl.style.display = 'block';
+        imgEl.style.display = 'none';
+        if (badgeEl) badgeEl.style.display = 'block';
+        vidEl.play().catch(() => {});
+      } else {
+        fallbackToCoverImage();
+      }
+    });
+
     resolveStreamingAvailability(track).then((avail) => {
       if (currentRenderId === renderToken) {
         updateStreamingBoxUI(track, avail);
@@ -1809,6 +1934,19 @@
     } else {
       isTransitioning = false;
     }
+  }
+
+  function fallbackToCoverImage() {
+    const vidEl = document.getElementById('albumVideoEl');
+    const imgEl = document.getElementById('albumCoverImg');
+    const badgeEl = document.getElementById('mediaModeBadge');
+    if (vidEl) {
+      vidEl.pause();
+      vidEl.removeAttribute('src');
+      vidEl.style.display = 'none';
+    }
+    if (imgEl) imgEl.style.display = 'block';
+    if (badgeEl) badgeEl.style.display = 'none';
   }
 
   function advanceFeedWithScroll(direction = 'next', markSeen = true) {
@@ -2002,15 +2140,18 @@
 
   function togglePlay() {
     const box = document.getElementById('albumBox');
+    const vidEl = document.getElementById('albumVideoEl');
     if (!audio.src) return;
     if (audio.paused) {
       audio.play().then(() => {
         trackStartTime = Date.now();
       }).catch(() => {});
+      if (vidEl && vidEl.src) vidEl.play().catch(() => {});
       if (box) box.classList.remove('paused');
     } else {
       flushWatchTime();
       audio.pause();
+      if (vidEl && vidEl.src) vidEl.pause();
       if (box) box.classList.add('paused');
     }
   }
@@ -2152,17 +2293,22 @@
     safeWriteJSON(TASTE_KEY, tasteProfile);
   }
 
-  function buildSearchTerms(rawQ) {
+  function buildSearchTerms(rawQ, decadeKey = null) {
     const clean = String(rawQ || '').trim();
     const low = normalizeText(clean);
     const terms = [clean];
 
-    const gMatch = SEMANTIC_GENRES.find(g => g.match.test(low));
-    const mMatch = SEMANTIC_MOODS.find(m => m.match.test(low));
-    if (gMatch) terms.push(gMatch.queries[0]);
-    if (mMatch) terms.push(mMatch.queries[0]);
+    if (decadeKey && DECADE_ARTISTS[decadeKey]) {
+      const extraArtists = shuffleArray(DECADE_ARTISTS[decadeKey].filter(a => a !== clean)).slice(0, 2);
+      terms.push(...extraArtists);
+    } else {
+      const gMatch = SEMANTIC_GENRES.find(g => g.match.test(low));
+      const mMatch = SEMANTIC_MOODS.find(m => m.match.test(low));
+      if (gMatch) terms.push(shuffleArray(gMatch.queries)[0]);
+      if (mMatch) terms.push(shuffleArray(mMatch.queries)[0]);
+    }
 
-    return [...new Set(terms)].filter(Boolean).slice(0, 2);
+    return [...new Set(terms)].filter(Boolean).slice(0, 3);
   }
 
   function getClassicFeedTerms() {
@@ -2172,30 +2318,30 @@
       Object.entries(tasteProfile.artists || {})
         .filter(([name, v]) => v >= 2.8 && !favArtistsFromStar.includes(name))
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 5)
+        .slice(0, 6)
         .map(([k]) => k)
-    ).slice(0, 1);
+    ).slice(0, 2);
 
     const favGenreQueries = shuffleArray(
       Object.entries(tasteProfile.genres || {})
         .filter(([label, v]) => v >= 2.4 && label !== 'Folk & Territorio')
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
+        .slice(0, 4)
         .map(([label]) => {
           const found = SEMANTIC_GENRES.find(g => g.label === label);
           return found ? shuffleArray(found.queries)[0] : label;
         })
-    ).slice(0, 1);
+    ).slice(0, 2);
 
     const recentSearches = shuffleArray(
       Object.entries(tasteProfile.searchBoosts || {})
-        .filter(([q, v]) => v >= 1.5 && q.trim().length > 0)
+        .filter(([q, v]) => v >= 1.5 && q.trim().length > 0 && !detectDecadeKey(q))
         .sort((a, b) => b[1] - a[1])
-        .slice(0, 5)
+        .slice(0, 6)
         .map(([q]) => q)
-    ).slice(0, 1);
+    ).slice(0, 2);
 
-    const broadPool = [
+    const broadPool = shuffleArray([
       'top hits italia',
       'viral hits',
       'funk soul groove',
@@ -2205,16 +2351,18 @@
       'rap italiano',
       'rock italiano indie',
       'nu disco electronic',
-      'italian pop hits'
-    ];
+      'italian pop hits',
+      '80s pop classics',
+      '90s alternative hits'
+    ]);
 
     const prioritized = [...new Set([...favArtistsFromStar, ...highScoreArtists, ...favGenreQueries, ...recentSearches])];
-    const fillers = shuffleArray(broadPool.filter(x => !prioritized.includes(x)));
+    const fillers = broadPool.filter(x => !prioritized.includes(x));
 
     return shuffleArray([
       ...prioritized.slice(0, 3),
-      ...fillers.slice(0, 2)
-    ]).slice(0, 4);
+      ...fillers.slice(0, 3)
+    ]).slice(0, 5);
   }
 
   async function loadClassicFeed(forceResetHourlyCap = false) {
@@ -2224,6 +2372,7 @@
     }
     historyStack = [];
     activeSearchQuery = '';
+    activeDecadeKey = null;
     const token = ++fetchToken;
     stage.innerHTML = `<div class="loader"></div>`;
 
@@ -2235,14 +2384,14 @@
     ];
 
     for (const term of terms) {
-      const randOffset = Math.floor(Math.random() * 55);
-      calls.push(fetchTracksFromiTunes(term, 25, Math.random() > 0.4 ? 'IT' : 'US', false, false));
+      const randOffset = Math.floor(Math.random() * 80);
+      calls.push(fetchTracksFromiTunes(term, 25, Math.random() > 0.45 ? 'IT' : 'US', false, false));
       calls.push(fetchDeezerSearchJSONP(term, 25, randOffset, false));
     }
 
-    const results = (await Promise.all(calls)).flat();
+    const results = shuffleArray((await Promise.all(calls)).flat());
     if (token !== fetchToken) return;
-    populateDeck(results, '', forceResetHourlyCap);
+    populateDeck(results, '', forceResetHourlyCap, true);
   }
 
   function handleSearchInput() {
@@ -2257,60 +2406,7 @@
       }, 150);
     }
   }
-const DECADE_ARTISTS = {
-  '70s': [
-    'Lucio Battisti', 'Bee Gees', 'Donna Summer', 'Earth, Wind & Fire',
-    'ABBA', 'Queen', 'Fleetwood Mac', 'Stevie Wonder'
-  ],
-  '80s': [
-    'a-ha', 'Wham!', 'George Michael', 'Sade',
-    'Michael Jackson', 'Madonna', 'Duran Duran', 'Tears for Fears'
-  ],
-  '90s': [
-    'Daft Punk', 'Jamiroquai', 'Oasis', 'Nirvana',
-    'Spice Girls', '2Pac', '883', 'Max Pezzali'
-  ]
-};
 
-const decadeRotationIndex = {
-  '70s': 0,
-  '80s': 0,
-  '90s': 0
-};
-
-function detectDecadeKey(rawQuery) {
-  const q = String(rawQuery || '').toLowerCase().trim();
-  if (!q) return null;
-
-  if (/\b(70s|anni\s*70|settanta|197\d)\b/.test(q) || q === '70') {
-    return '70s';
-  }
-  if (/\b(80s|anni\s*80|ottanta|198\d)\b/.test(q) || q === '80') {
-    return '80s';
-  }
-  if (/\b(90s|anni\s*90|novanta|199\d)\b/.test(q) || q === '90') {
-    return '90s';
-  }
-  return null;
-}
-
-function resolveDecadeSearchQuery(rawQuery) {
-  const decade = detectDecadeKey(rawQuery);
-  if (!decade) {
-    return { query: String(rawQuery || '').trim(), decade: null, artist: null };
-  }
-
-  const list = DECADE_ARTISTS[decade] || [];
-  if (!list.length) {
-    return { query: String(rawQuery || '').trim(), decade, artist: null };
-  }
-
-  const idx = decadeRotationIndex[decade] % list.length;
-  const chosenArtist = list[idx];
-  decadeRotationIndex[decade] = (idx + 1) % list.length;
-
-  return { query: chosenArtist, decade, artist: chosenArtist };
-}
   async function startSeedSearch(forcedQuery) {
     const inputEl = document.getElementById('seedInput');
     const rawVal = forcedQuery !== undefined ? forcedQuery : (inputEl ? inputEl.value : '');
@@ -2327,28 +2423,30 @@ function resolveDecadeSearchQuery(rawQuery) {
     lastSearchedQuery = q.toLowerCase();
     tasteProfile.searchBoosts[lastSearchedQuery] = Math.min(6, (tasteProfile.searchBoosts[lastSearchedQuery] || 0) + 1.0);
     safeWriteJSON(TASTE_KEY, tasteProfile);
-const resolvedDecade = typeof resolveDecadeSearchQuery === 'function'
-  ? resolveDecadeSearchQuery(q)
-  : { query: q };
-const effectiveQuery = resolvedDecade.query || q;
+
+    const resolvedDecade = resolveDecadeSearchQuery(q);
+    activeDecadeKey = resolvedDecade.decade;
+    const effectiveQuery = resolvedDecade.query || q;
+
     if (inputEl && forcedQuery !== undefined) inputEl.value = q;
 
     const token = ++fetchToken;
     stage.innerHTML = `<div class="loader"></div>`;
 
     try {
-      const terms = buildSearchTerms(effectiveQuery);
+      const terms = buildSearchTerms(effectiveQuery, activeDecadeKey);
       const calls = [];
       terms.forEach((term, idx) => {
         const isPrimary = idx === 0;
+        const dzOffset = activeDecadeKey ? Math.floor(Math.random() * 25) : 0;
         calls.push(fetchTracksFromiTunes(term, 35, 'IT', isPrimary, false));
         calls.push(fetchTracksFromiTunes(term, 20, 'US', isPrimary, false));
-        calls.push(fetchDeezerSearchJSONP(term, 35, 0, isPrimary));
+        calls.push(fetchDeezerSearchJSONP(term, 35, dzOffset, isPrimary));
       });
 
       const results = (await Promise.all(calls)).flat();
       if (token !== fetchToken) return;
-     populateDeck(results, effectiveQuery, false);
+      populateDeck(results, effectiveQuery, false, !activeDecadeKey);
     } catch (err) {
       if (token !== fetchToken) return;
       stage.innerHTML = `<p style="font-weight:700;">Errore durante il caricamento: ${err.message}</p>`;
@@ -2497,6 +2595,7 @@ const effectiveQuery = resolvedDecade.query || q;
     likedTracks = [];
     favoriteTracks = [];
     playLogMap = {};
+    sessionSeenKeys.clear();
     historyStack = [];
     tasteProfile = {
       genres: {},
